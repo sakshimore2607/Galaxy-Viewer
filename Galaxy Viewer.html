@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Galaxy Viewer | Three.js</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Arial', sans-serif;
+        }
+
+        body {
+            overflow: hidden;
+            background: #000;
+            color: white;
+        }
+
+        #container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .ui-panel {
+            position: absolute;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .title-panel {
+            top: 30px;
+            left: 30px;
+            max-width: 400px;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            background: linear-gradient(90deg, #ff6b6b, #4ecdc4, #45b7d1);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+        }
+
+        .subtitle {
+            color: #a0a0a0;
+            margin-bottom: 15px;
+            line-height: 1.5;
+        }
+
+        .controls-panel {
+            bottom: 30px;
+            left: 30px;
+            display: flex;
+            gap: 15px;
+        }
+
+        .control-btn {
+            padding: 12px 20px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: white;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .control-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+            transform: translateY(-2px);
+        }
+
+        .info-panel {
+            bottom: 30px;
+            right: 30px;
+            max-width: 300px;
+        }
+
+        .info-item {
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: between;
+        }
+
+        .info-label {
+            color: #4ecdc4;
+            margin-right: 10px;
+        }
+
+        .star-info {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 15px;
+            border-radius: 10px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            display: none;
+            max-width: 250px;
+            backdrop-filter: blur(10px);
+        }
+
+        @media (max-width: 768px) {
+            .title-panel, .controls-panel, .info-panel {
+                left: 15px;
+                right: 15px;
+                max-width: none;
+            }
+            
+            h1 {
+                font-size: 2rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <div id="canvas-container"></div>
+        
+        <div class="ui-panel title-panel">
+            <h1>Galaxy Explorer</h1>
+            <p class="subtitle">Navigate through a 3D star cluster. Click on stars to discover celestial information. Drag to rotate the view.</p>
+        </div>
+        
+        <div class="ui-panel controls-panel">
+            <button class="control-btn" id="auto-rotate">Auto Rotate: ON</button>
+            <button class="control-btn" id="reset-view">Reset View</button>
+            <button class="control-btn" id="change-galaxy">Change Galaxy</button>
+        </div>
+        
+        <div class="ui-panel info-panel">
+            <div class="info-item">
+                <span class="info-label">Stars:</span>
+                <span id="star-count">1,500</span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">Zoom:</span>
+                <span id="zoom-level">Normal</span>
+            </div>
+            <div class="info-item">
+                <span class="info-label">Mode:</span>
+                <span id="view-mode">Exploration</span>
+            </div>
+        </div>
+        
+        <div class="star-info" id="star-info"></div>
+    </div>
+
+    <script>
+        // Three.js variables
+        let scene, camera, renderer, galaxy, stars = [];
+        let raycaster, mouse;
+        let autoRotate = true;
+        let currentGalaxyType = 'spiral';
+        
+        // Star names and information for tooltips
+        const starData = [
+            { name: "Sirius", type: "Binary Star", distance: "8.6 light years", magnitude: "-1.46" },
+            { name: "Vega", type: "Main Sequence", distance: "25 light years", magnitude: "0.03" },
+            { name: "Arcturus", type: "Red Giant", distance: "37 light years", magnitude: "-0.05" },
+            { name: "Betelgeuse", type: "Red Supergiant", distance: "640 light years", magnitude: "0.42" },
+            { name: "Rigel", type: "Blue Supergiant", distance: "860 light years", magnitude: "0.13" },
+            { name: "Polaris", type: "Cepheid Variable", distance: "433 light years", magnitude: "1.98" }
+        ];
+
+        // Initialize Three.js scene
+        function init() {
+            // Create scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000011);
+            
+            // Create camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
+            camera.position.z = 50;
+            
+            // Create renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+            
+            // Add lighting
+            const ambientLight = new THREE.AmbientLight(0x333333);
+            scene.add(ambientLight);
+            
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+            directionalLight.position.set(5, 3, 5);
+            scene.add(directionalLight);
+            
+            // Create galaxy
+            createGalaxy();
+            
+            // Raycaster for mouse interactions
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+            
+            // Event listeners
+            window.addEventListener('resize', onWindowResize);
+            document.addEventListener('mousemove', onMouseMove);
+            document.addEventListener('click', onMouseClick);
+            document.addEventListener('mousedown', onMouseDown);
+            document.addEventListener('mouseup', onMouseUp);
+            
+            // UI event listeners
+            document.getElementById('auto-rotate').addEventListener('click', toggleAutoRotate);
+            document.getElementById('reset-view').addEventListener('click', resetView);
+            document.getElementById('change-galaxy').addEventListener('click', changeGalaxy);
+            
+            // Start animation
+            animate();
+        }
+        
+        // Create the galaxy with stars
+        function createGalaxy() {
+            // Remove existing galaxy if any
+            if (galaxy) {
+                scene.remove(galaxy);
+                stars = [];
+            }
+            
+            // Create a group for the galaxy
+            galaxy = new THREE.Group();
+            scene.add(galaxy);
+            
+            // Create stars based on galaxy type
+            const starCount = 1500;
+            
+            for (let i = 0; i < starCount; i++) {
+                let x, y, z;
+                
+                if (currentGalaxyType === 'spiral') {
+                    // Spiral galaxy pattern
+                    const angle = Math.random() * Math.PI * 2;
+                    const radius = 5 + Math.random() * 40;
+                    const spiral = Math.sin(angle * 5) * 5;
+                    
+                    x = Math.cos(angle) * radius + spiral;
+                    y = (Math.random() - 0.5) * 10;
+                    z = Math.sin(angle) * radius + spiral;
+                } else {
+                    // Elliptical galaxy pattern
+                    const radius = Math.random() * 35;
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.acos(2 * Math.random() - 1);
+                    
+                    x = radius * Math.sin(phi) * Math.cos(theta);
+                    y = radius * Math.sin(phi) * Math.sin(theta);
+                    z = radius * Math.cos(phi);
+                }
+                
+                // Create star geometry and material
+                const starGeometry = new THREE.SphereGeometry(0.1 + Math.random() * 0.3, 8, 8);
+                
+                // Different colors for different star types
+                const colors = [0x4ecdc4, 0xff6b6b, 0x45b7d1, 0xffbe0b, 0xffffff];
+                const color = colors[Math.floor(Math.random() * colors.length)];
+                
+                const starMaterial = new THREE.MeshBasicMaterial({ 
+                    color: color,
+                    emissive: color,
+                    emissiveIntensity: 0.5
+                });
+                
+                const star = new THREE.Mesh(starGeometry, starMaterial);
+                star.position.set(x, y, z);
+                
+                // Add some named stars with special properties
+                if (i < starData.length) {
+                    star.userData = starData[i];
+                    star.scale.multiplyScalar(1.5); // Make named stars larger
+                }
+                
+                galaxy.add(star);
+                stars.push(star);
+            }
+            
+            // Add a central bright area
+            const coreGeometry = new THREE.SphereGeometry(8, 32, 32);
+            const coreMaterial = new THREE.MeshBasicMaterial({
+                color: 0xff6b6b,
+                transparent: true,
+                opacity: 0.3
+            });
+            const core = new THREE.Mesh(coreGeometry, coreMaterial);
+            galaxy.add(core);
+        }
+        
+        // Handle window resize
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        // Mouse move event
+        function onMouseMove(event) {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+            
+            // Update raycaster
+            raycaster.setFromCamera(mouse, camera);
+            
+            // Find intersected objects
+            const intersects = raycaster.intersectObjects(stars);
+            
+            // Change cursor if hovering over a star
+            if (intersects.length > 0) {
+                document.body.style.cursor = 'pointer';
+            } else {
+                document.body.style.cursor = 'default';
+            }
+        }
+        
+        // Mouse click event
+        function onMouseClick(event) {
+            raycaster.setFromCamera(mouse, camera);
+            const intersects = raycaster.intersectObjects(stars);
+            
+            if (intersects.length > 0) {
+                const star = intersects[0].object;
+                
+                if (star.userData) {
+                    // Show star information
+                    const starInfo = document.getElementById('star-info');
+                    starInfo.innerHTML = `
+                        <h3>${star.userData.name}</h3>
+                        <p><strong>Type:</strong> ${star.userData.type}</p>
+                        <p><strong>Distance:</strong> ${star.userData.distance}</p>
+                        <p><strong>Magnitude:</strong> ${star.userData.magnitude}</p>
+                    `;
+                    starInfo.style.display = 'block';
+                    starInfo.style.left = `${event.clientX + 10}px`;
+                    starInfo.style.top = `${event.clientY + 10}px`;
+                    
+                    // Animate the star
+                    gsap.to(star.scale, {
+                        x: 2,
+                        y: 2,
+                        z: 2,
+                        duration: 0.3,
+                        yoyo: true,
+                        repeat: 1
+                    });
+                }
+            } else {
+                // Hide star info if clicking elsewhere
+                document.getElementById('star-info').style.display = 'none';
+            }
+        }
+        
+        // Mouse drag for rotation
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        
+        function onMouseDown(event) {
+            isDragging = true;
+            previousMousePosition = { x: event.clientX, y: event.clientY };
+        }
+        
+        function onMouseUp() {
+            isDragging = false;
+        }
+        
+        // Toggle auto rotation
+        function toggleAutoRotate() {
+            autoRotate = !autoRotate;
+            document.getElementById('auto-rotate').textContent = 
+                `Auto Rotate: ${autoRotate ? 'ON' : 'OFF'}`;
+        }
+        
+        // Reset view
+        function resetView() {
+            gsap.to(camera.position, {
+                x: 0,
+                y: 0,
+                z: 50,
+                duration: 1,
+                ease: "power2.out"
+            });
+            
+            gsap.to(galaxy.rotation, {
+                x: 0,
+                y: 0,
+                duration: 1,
+                ease: "power2.out"
+            });
+            
+            document.getElementById('zoom-level').textContent = 'Normal';
+            document.getElementById('view-mode').textContent = 'Exploration';
+        }
+        
+        // Change galaxy type
+        function changeGalaxy() {
+            currentGalaxyType = currentGalaxyType === 'spiral' ? 'elliptical' : 'spiral';
+            createGalaxy();
+            document.getElementById('view-mode').textContent = 
+                `${currentGalaxyType.charAt(0).toUpperCase() + currentGalaxyType.slice(1)} View`;
+        }
+        
+        // Animation loop
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            // Auto rotate galaxy
+            if (autoRotate) {
+                galaxy.rotation.y += 0.001;
+            }
+            
+            // Handle manual rotation when dragging
+            if (isDragging) {
+                const deltaMove = {
+                    x: mouse.x - previousMousePosition.x,
+                    y: mouse.y - previousMousePosition.y
+                };
+                
+                galaxy.rotation.y += deltaMove.x * 0.01;
+                galaxy.rotation.x += deltaMove.y * 0.01;
+                
+                previousMousePosition = { x: mouse.x, y: mouse.y };
+            }
+            
+            // Update zoom level display
+            const zoomPercent = Math.round((camera.position.z / 50) * 100);
+            document.getElementById('zoom-level').textContent = 
+                zoomPercent < 80 ? 'Zoomed In' : zoomPercent > 120 ? 'Zoomed Out' : 'Normal';
+            
+            renderer.render(scene, camera);
+        }
+        
+        // Mouse wheel for zoom
+        document.addEventListener('wheel', (event) => {
+            camera.position.z += event.deltaY * 0.05;
+            camera.position.z = THREE.MathUtils.clamp(camera.position.z, 10, 100);
+        });
+        
+        // Initialize the application
+        init();
+    </script>
+</body>
+</html>
